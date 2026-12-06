@@ -6,7 +6,7 @@
 <title>Merry Christmas</title>
 <style>
   *{margin:0;padding:0;box-sizing:border-box}
-  html,body{height:100%;overflow:hidden;background:#03060a}
+  html,body{height:100%;overflow:hidden;background:#03060a;overscroll-behavior:none}
   body{
     font-family:"Noto Serif SC","Songti SC","Source Han Serif SC",Georgia,"Times New Roman",serif;
     color:#eaf6ef;-webkit-font-smoothing:antialiased;
@@ -20,7 +20,7 @@
       radial-gradient(60% 45% at 82% 22%, rgba(56,40,86,.28) 0%, rgba(4,8,14,0) 70%),
       linear-gradient(180deg,#03060a 0%,#050b11 46%,#03070a 100%);
   }
-  #scene{position:fixed;inset:0;z-index:1;display:block;width:100%;height:100%}
+  #scene{position:fixed;inset:0;z-index:1;display:block;width:100%;height:100%;touch-action:none}
 
   /* ---------- 文字层 ---------- */
   .stage{
@@ -50,6 +50,7 @@
     color:#b9d8c9;opacity:.9;
   }
   .bottom{display:flex;flex-direction:column;align-items:center;gap:clamp(12px,2vh,18px);opacity:0;animation:rise 2.4s 1.5s cubic-bezier(.16,.8,.3,1) forwards}
+  .actions{display:flex;gap:10px;flex-wrap:wrap;justify-content:center}
   .hint{
     font-size:clamp(10px,1.05vw,12px);letter-spacing:.24em;color:#7f9a8e;
     font-family:"Noto Sans SC",Helvetica,Arial,sans-serif;
@@ -66,6 +67,7 @@
     backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
     transition:.35s ease;box-shadow:0 0 0 rgba(120,255,190,0);
   }
+  .plus{font-size:15px;line-height:1;opacity:.85}
   .btn:hover{background:rgba(126,255,190,.14);border-color:rgba(160,255,205,.45);box-shadow:0 0 26px rgba(110,255,185,.20)}
   .btn.on{background:rgba(126,255,190,.16);border-color:rgba(180,255,215,.55)}
   .dot{width:6px;height:6px;border-radius:50%;background:#7dffb4;box-shadow:0 0 10px #7dffb4}
@@ -92,8 +94,12 @@
     <div class="sub">愿你平安喜乐 · 万事顺遂</div>
   </div>
   <div class="bottom">
-    <div class="hint">拖动旋转 · 滚轮缩放</div>
-    <div class="btn" id="music"><span class="dot"></span><span id="musicText">播放音乐</span></div>
+    <div class="hint" id="hint">拖动旋转 · 滚轮/双指缩放</div>
+    <div class="actions">
+      <div class="btn" id="photoBtn"><span class="plus">＋</span><span>添加照片</span></div>
+      <div class="btn" id="music"><span class="dot"></span><span id="musicText">播放音乐</span></div>
+    </div>
+    <input type="file" id="photoInput" accept="image/*" multiple hidden>
   </div>
 </div>
 
@@ -245,30 +251,100 @@
   }
 
   /* ================= 交互状态 ================= */
-  let rotY = -0.35, rotVel = 0, zoom = 1;
-  let dragging = false, lastX = 0, lastT = 0;
+  let rotY = -0.35, rotX = 0, rotVel = 0, rotXVel = 0, zoom = 1;
+  const HOME = { rotY: -0.35, rotX: 0, zoom: 1 };
+  let cosA = 1, sinA = 0, cosB = 1, sinB = 0, viewScale = 1;
+  const pointers = new Map();
+  let pinch = null;
+  let lastTap = 0;
+
+  function clamp(v,a,b){ return v < a ? a : (v > b ? b : v); }
+  function pDist(a,b){ return Math.hypot(a.x-b.x, a.y-b.y); }
+  function pAngle(a,b){ return Math.atan2(b.y-a.y, b.x-a.x); }
 
   cv.addEventListener('pointerdown', function(e){
-    dragging = true; lastX = e.clientX; rotVel = 0;
-    cv.setPointerCapture(e.pointerId);
+    try { cv.setPointerCapture(e.pointerId); } catch(err){}
+    pointers.set(e.pointerId, {x:e.clientX, y:e.clientY, sx:e.clientX, sy:e.clientY});
+    rotVel = 0; rotXVel = 0;
+    if(pointers.size === 2){
+      const v = Array.from(pointers.values());
+      pinch = { d0: pDist(v[0], v[1]), a0: pAngle(v[0], v[1]), z0: zoom, r0: rotY, x0: rotX };
+    }
   });
+
   cv.addEventListener('pointermove', function(e){
-    if(!dragging) return;
-    const d = e.clientX - lastX;
-    lastX = e.clientX;
-    rotY += d * 0.0075;
-    rotVel = d * 0.0075;
+    if(!pointers.has(e.pointerId)) return;
+    const prev = pointers.get(e.pointerId);
+    const cur  = {x:e.clientX, y:e.clientY};
+    pointers.set(e.pointerId, cur);
+
+    // 双指：捏合缩放 + 旋转
+    if(pointers.size >= 2 && pinch){
+      const v = Array.from(pointers.values());
+      const d = pDist(v[0], v[1]);
+      const a = pAngle(v[0], v[1]);
+      zoom = clamp(pinch.z0 * (d / Math.max(1, pinch.d0)), 0.55, 2.6);
+      let da = a - pinch.a0;
+      while(da >  Math.PI) da -= Math.PI*2;
+      while(da < -Math.PI) da += Math.PI*2;
+      rotY = pinch.r0 + da;
+      return;
+    }
+
+    // 单指：左右转、上下俯仰
+    const dx = cur.x - prev.x, dy = cur.y - prev.y;
+    rotY += dx * 0.0075;
+    rotX = clamp(rotX + dy * 0.0045, -0.5, 0.6);
+    rotVel  = dx * 0.0075;
+    rotXVel = dy * 0.0045;
   });
-  function endDrag(){ dragging = false; }
-  cv.addEventListener('pointerup', endDrag);
-  cv.addEventListener('pointercancel', endDrag);
+
+  function endPointer(e){
+    const p = pointers.get(e.pointerId);
+    pointers.delete(e.pointerId);
+    if(pointers.size < 2) pinch = null;
+
+    // 双击 / 双指轻点两次 → 复位视角
+    if(p && pointers.size === 0){
+      const moved = Math.hypot(e.clientX - p.sx, e.clientY - p.sy);
+      if(moved < 9){
+        const now = Date.now();
+        if(now - lastTap < 320){
+          rotY = HOME.rotY; rotX = HOME.rotX; zoom = HOME.zoom;
+          rotVel = 0; rotXVel = 0;
+          lastTap = 0;
+        } else {
+          lastTap = now;
+        }
+      }
+    }
+  }
+  cv.addEventListener('pointerup', endPointer);
+  cv.addEventListener('pointercancel', endPointer);
+  cv.addEventListener('pointerleave', endPointer);
+
   cv.addEventListener('wheel', function(e){
     e.preventDefault();
-    zoom = Math.max(0.62, Math.min(1.75, zoom - e.deltaY * 0.0012));
+    // 鼠标滚轮 / 触控板双指捏合（捏合时带 ctrlKey）
+    zoom = clamp(zoom * (1 - e.deltaY * (e.ctrlKey ? 0.008 : 0.0013)), 0.55, 2.6);
   }, {passive:false});
+
+  cv.addEventListener('dblclick', function(){
+    rotY = HOME.rotY; rotX = HOME.rotX; zoom = HOME.zoom; rotVel = 0; rotXVel = 0;
+  });
 
   /* ================= 绘制 ================= */
   const FOCAL = 880, CAM_Z = 900;
+
+  // 三维点 → 屏幕坐标（含俯仰与透视）
+  function project(x, y, z){
+    const x1 = x*cosA - z*sinA;
+    const z1 = x*sinA + z*cosA;
+    const y1 = y*cosB - z1*sinB;
+    const z2 = y*sinB + z1*cosB;
+    const k  = FOCAL / Math.max(140, CAM_Z + z2) * viewScale;
+    return { sx: cx + x1*k, sy: cy - y1*k, k: k, z: z2 };
+  }
 
   function drawGlow(img, x, y, size, alpha){
     if(alpha <= 0.004) return;
@@ -280,8 +356,9 @@
   let time = 0;
 
   function drawStar(t){
-    const scale = S * zoom;
-    const sx = cx, sy = cy - 150 * scale;
+    const q = project(0, 164, 0);
+    const sx = q.sx, sy = q.sy;
+    const scale = q.k;
     const pulse = 0.86 + 0.14*Math.sin(t*2.2) + 0.04*Math.sin(t*5.7);
     const core = 14 * scale * pulse;
 
@@ -322,8 +399,9 @@
   }
 
   function drawGround(t){
-    const y = cy + 150*S*zoom;
-    const w = 262*S*zoom, h = 40*S*zoom;
+    const gq = project(0, -150, 0);
+    const y = gq.sy;
+    const w = 262*gq.k, h = 40*gq.k;
     const g = ctx.createRadialGradient(cx, y, 0, cx, y, w);
     g.addColorStop(0,  'rgba(70,220,150,0.15)');
     g.addColorStop(0.45,'rgba(50,180,140,0.05)');
@@ -352,46 +430,41 @@
   }
 
   function drawTree(t, dt){
-    const cA = Math.cos(rotY), sA = Math.sin(rotY);
-    const scale = S * zoom;
+    const scale = viewScale;
     ctx.globalCompositeOperation = 'lighter';
 
     // 体积光雾
-    const haze = ctx.createRadialGradient(cx, cy - 10*scale, 0, cx, cy - 10*scale, 220*scale);
+    const mid = project(0, 0, 0);
+    const haze = ctx.createRadialGradient(mid.sx, mid.sy, 0, mid.sx, mid.sy, 220*scale);
     haze.addColorStop(0,'rgba(60,200,140,0.055)');
     haze.addColorStop(0.55,'rgba(30,120,100,0.025)');
     haze.addColorStop(1,'rgba(0,0,0,0)');
     ctx.globalAlpha = 1;
     ctx.fillStyle = haze;
-    ctx.beginPath(); ctx.arc(cx, cy - 10*scale, 220*scale, 0, Math.PI*2); ctx.fill();
+    ctx.beginPath(); ctx.arc(mid.sx, mid.sy, 220*scale, 0, Math.PI*2); ctx.fill();
 
     for(let i=0;i<parts.length;i++){
       const p = parts[i];
-      const x3 = p.r * Math.cos(p.a);
-      const z3 = p.r * Math.sin(p.a);
-      const xr = x3*cA - z3*sA;
-      const zr = x3*sA + z3*cA;
-      const depth = CAM_Z + zr;
-      if(depth < 120) continue;
-      const k = FOCAL / depth * scale;
-      const sx = cx + xr * k;
-      const sy = cy - p.y * k;
+      const q = project(p.r * Math.cos(p.a), p.y, p.r * Math.sin(p.a));
+      if(q.k <= 0.02) continue;
+      const sx = q.sx, sy = q.sy;
       if(sx < -80 || sx > W+80 || sy < -80 || sy > H+80) continue;
 
       // 远近 + 闪烁 + 顶端收敛衰减（避免树尖糊成一团白光）
+      const depth = CAM_Z + q.z;
       const tw = 0.55 + 0.45*Math.sin(t*p.speed + p.phase);
       const near = Math.min(1, 260/depth + 0.45);
       const apex = Math.min(1, 0.42 + (p.r / (TREE_R*0.5)) * 0.78);
       const a = p.alpha * tw * near * apex;
 
       if(p.kind === 'leaf'){
-        drawGlow(SPRITE[p.col], sx, sy, p.size*2.2*scale, a*0.55);
+        drawGlow(SPRITE[p.col], sx, sy, p.size*2.2*q.k, a*0.55);
       } else if(p.kind === 'ball'){
-        drawGlow(SPRITE[p.col], sx, sy, p.size*4.5*scale, a*0.92);
-        drawGlow(SPRITE.white, sx, sy, p.size*1.5*scale, a*0.42);
+        drawGlow(SPRITE[p.col], sx, sy, p.size*4.5*q.k, a*0.92);
+        drawGlow(SPRITE.white, sx, sy, p.size*1.5*q.k, a*0.42);
       } else {
-        drawGlow(SPRITE[p.col], sx, sy, p.size*3.6*scale, a*0.82);
-        if(p.size > 1.6) drawGlow(SPRITE.white, sx, sy, p.size*1.35*scale, a*0.34);
+        drawGlow(SPRITE[p.col], sx, sy, p.size*3.6*q.k, a*0.82);
+        if(p.size > 1.6) drawGlow(SPRITE.white, sx, sy, p.size*1.35*q.k, a*0.34);
       }
     }
 
@@ -399,25 +472,87 @@
     for(let i=0;i<sparks.length;i++){
       const s = sparks[i];
       const ang = s.a + t*0.22;
-      const x3 = Math.cos(ang) * s.rad * 0.9;
-      const z3 = Math.sin(ang) * s.rad * 0.9;
-      const xr = x3*cA - z3*sA;
-      const zr = x3*sA + z3*cA;
-      const depth = CAM_Z + zr;
-      const k = FOCAL/depth*scale;
-      const sx = cx + xr*k, sy = cy - (s.y + Math.sin(t*0.9 + s.phase)*10)*k;
+      const q = project(Math.cos(ang)*s.rad*0.9, s.y + Math.sin(t*0.9 + s.phase)*10, Math.sin(ang)*s.rad*0.9);
+      const depth = CAM_Z + q.z;
       const a = (0.35 + 0.45*(0.5+0.5*Math.sin(t*s.speed*2 + s.phase))) * Math.min(1, 320/depth);
-      drawGlow(SPRITE[s.col], sx, sy, s.size*5.8*scale, a*0.8);
+      drawGlow(SPRITE[s.col], q.sx, q.sy, s.size*5.8*q.k, a*0.8);
     }
 
     // 底部装饰光点（雪地反光）
     for(let i=0;i<26;i++){
       const ang = i*2.4 + t*0.06;
       const rr = 120 + (i%7)*26;
-      const x = cx + Math.cos(ang)*rr*scale*1.15;
-      const y = cy + (150 + Math.sin(ang)*14)*scale;
+      const q = project(Math.cos(ang)*rr*1.15, -150 + Math.sin(ang)*10, Math.sin(ang)*rr*1.15);
       const a = 0.10 + 0.16*(0.5+0.5*Math.sin(t*1.6 + i));
-      drawGlow(SPRITE.mint, x, y, 10*scale, a);
+      drawGlow(SPRITE.mint, q.sx, q.sy, 10*q.k, a);
+    }
+  }
+
+  /* ================= 照片挂饰 ================= */
+  const PHOTO_SLOTS = [
+    {t:0.36, a:-0.55}, {t:0.58, a: 0.12}, {t:0.22, a:-1.05},
+    {t:0.74, a:-0.30}, {t:0.46, a:-1.55}, {t:0.14, a: 0.05}
+  ];
+  const photos = [];
+  let photoSlot = 0;
+
+  function drawPhotos(t){
+    if(!photos.length) return;
+    for(let i=0;i<photos.length;i++){
+      const ph = photos[i];
+      const slot = PHOTO_SLOTS[ph.slot];
+      const r = radiusAt(slot.t) * 1.02;
+      const ang = slot.a + Math.sin(t*0.62 + ph.phase)*0.05;
+      const px = r * Math.cos(ang);
+      const pz = r * Math.sin(ang);
+      const py = -150 + slot.t*TREE_H + Math.sin(t*1.05 + ph.phase)*3;
+
+      const q = project(px, py, pz);
+      const isFront = q.z <= 0;
+      const rad = 27 * q.k;
+      if(rad < 2.5) continue;
+      const alpha = isFront ? 1 : 0.42;
+
+      // 挂绳（锚点在照片上方）
+      const hook = project(px, py + 44, pz);
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = 'rgba(255,226,170,0.5)';
+      ctx.lineWidth = Math.max(0.7, 1.1*q.k);
+      ctx.beginPath();
+      ctx.moveTo(hook.sx, hook.sy);
+      ctx.lineTo(q.sx, q.sy - rad*0.92);
+      ctx.stroke();
+
+      // 光晕
+      ctx.globalCompositeOperation = 'lighter';
+      drawGlow(SPRITE.gold, q.sx, q.sy, rad*2.7, 0.30*alpha);
+      ctx.globalCompositeOperation = 'source-over';
+
+      // 圆形照片
+      const img = ph.img;
+      const side = Math.min(img.width, img.height);
+      const sx0 = (img.width - side)/2, sy0 = (img.height - side)/2;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.beginPath();
+      ctx.arc(q.sx, q.sy, rad, 0, Math.PI*2);
+      ctx.closePath();
+      ctx.clip();
+      try { ctx.drawImage(img, sx0, sy0, side, side, q.sx-rad, q.sy-rad, rad*2, rad*2); } catch(err){}
+      ctx.restore();
+
+      // 金色圆环 + 柔光外圈
+      ctx.globalAlpha = alpha;
+      ctx.beginPath(); ctx.arc(q.sx, q.sy, rad, 0, Math.PI*2);
+      ctx.strokeStyle = 'rgba(255,228,172,0.9)';
+      ctx.lineWidth = Math.max(1, rad*0.11);
+      ctx.stroke();
+      ctx.beginPath(); ctx.arc(q.sx, q.sy, rad*1.16, 0, Math.PI*2);
+      ctx.strokeStyle = 'rgba(255,255,255,0.12)';
+      ctx.lineWidth = Math.max(1, rad*0.14);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
     }
   }
 
@@ -429,19 +564,27 @@
     prev = ts;
     time += dt;
 
-    if(!dragging){
+    // 松手后的惯性 + 缓慢自转
+    if(pointers.size === 0){
       rotY += rotVel;
       rotVel *= 0.94;
+      rotX = clamp(rotX + rotXVel, -0.5, 0.6);
+      rotXVel *= 0.94;
       rotY += dt * 0.16;
     }
+
+    cosA = Math.cos(rotY); sinA = Math.sin(rotY);
+    cosB = Math.cos(rotX);  sinB = Math.sin(rotX);
+    viewScale = S * zoom;
 
     ctx.setTransform(DPR,0,0,DPR,0,0);
     ctx.clearRect(0,0,W,H);
 
-    // 地面光 → 雪 → 树 → 星
+    // 地面光 → 树 → 照片挂饰 → 星 → 雪
     ctx.globalCompositeOperation = 'lighter';
     drawGround(time);
     drawTree(time, dt);
+    drawPhotos(time);
     drawStar(time);
     drawSnow(dt);
     ctx.globalAlpha = 1;
@@ -546,6 +689,43 @@
       setTimeout(function(){ if(!playing) master.gain.value = 0.14; }, 400);
     }
   });
+/* ================= 上传自己的照片（挂到树上） ================= */
+  const photoBtn   = document.getElementById('photoBtn');
+  const photoInput = document.getElementById('photoInput');
+  const hintEl     = document.getElementById('hint');
+
+  function updateHint(){
+    hintEl.textContent = photos.length
+      ? '已挂上 ' + photos.length + ' 张照片 · 拖动旋转 · 双指缩放'
+      : '拖动旋转 · 滚轮/双指缩放';
+  }
+
+  photoBtn.addEventListener('click', function(){
+    photoInput.value = '';
+    photoInput.click();
+  });
+
+  photoInput.addEventListener('change', function(){
+    const files = Array.prototype.slice.call(photoInput.files || []);
+    files.forEach(function(file){
+      if(!file || (file.type && file.type.indexOf('image/') !== 0)) return;
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function(){
+        if(photos.length >= PHOTO_SLOTS.length){
+          const old = photos.shift();
+          if(old && old.url) URL.revokeObjectURL(old.url);
+        }
+        photos.push({ img: img, url: url, slot: photoSlot % PHOTO_SLOTS.length, phase: Math.random()*6.283 });
+        photoSlot++;
+        updateHint();
+      };
+      img.onerror = function(){ URL.revokeObjectURL(url); };
+      img.src = url;
+    });
+  });
+
+  updateHint();
 })();
 </script>
 </body>
